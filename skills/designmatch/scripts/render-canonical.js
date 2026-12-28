@@ -35,6 +35,7 @@ const path = require('path');
 const http = require('http');
 const net = require('net');
 const url = require('url');
+const { launchBrowser, requirePlaywright } = require('./browser');
 
 const VIEWPORT_WIDTH = 1080;
 const VIEWPORT_HEIGHT = 2444;
@@ -178,11 +179,10 @@ async function main() {
   }
 
   // Lazy require so usage errors don't require playwright to be installed.
-  let chromium;
   try {
-    ({ chromium } = require('playwright'));
+    requirePlaywright();
   } catch (e) {
-    fail('playwright not installed. Run: npm i playwright', e);
+    fail(e.message, e);
   }
 
   const rootDir = path.dirname(htmlPath);
@@ -194,14 +194,18 @@ async function main() {
   const port = await findFreePort();
   const server = await startStaticServer(rootDir, port);
 
-  let browser = null;
+  let session = null;
   const cleanup = async () => {
     try {
-      if (browser) await browser.close();
-    } catch (_) {}
+      if (session) await session.close();
+    } catch (_) {
+      session = null;
+    }
     try {
       server.close();
-    } catch (_) {}
+    } catch (_) {
+      return;
+    }
   };
 
   const onSigint = () => {
@@ -211,7 +215,9 @@ async function main() {
   process.on('SIGTERM', onSigint);
 
   try {
-    browser = await chromium.launch({ headless: true });
+    const targetUrl = `http://127.0.0.1:${port}/${encodeURIComponent(htmlBase)}`;
+    session = await launchBrowser({ headless: true, targetUrl });
+    const browser = session.browser;
     const context = await browser.newContext({
       viewport: { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT },
       deviceScaleFactor: 1,
@@ -244,7 +250,6 @@ async function main() {
       }
     });
 
-    const targetUrl = `http://127.0.0.1:${port}/${encodeURIComponent(htmlBase)}`;
     await page.goto(targetUrl, { waitUntil: 'load', timeout: 60_000 });
 
     // Wait strategy.
